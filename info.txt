@@ -1,0 +1,99 @@
+  Это готовый проект и информация о Spring Security. Можно дополнять
+
+ # Spring Security — это набор servlet-фильтров, объединённых в SecurityFilterChain
+     безопасность должна быть до бизнес-логики
+
+     HTTP Request
+        ↓
+     Servlet Container (Tomcat / Jetty)
+        ↓
+     FilterChainProxy - главный фильтр Spring Security - внутри содержит список SecurityFilterChain
+        ↓
+     SecurityFilterChain - interface - описание цепочки фильтров - @Bean который мы настраиваем
+        ↓
+     DispatcherServlet - логика
+        ↓
+     Controller
+
+ # spring-boot-starter-security содержит транзитивно
+    spring-security-crypto -> PasswordEncoder, BCryptPasswordEncoder
+    spring-security-web(Интеграция с Servlet API)
+    spring-security-config - Конфигурация безопасности
+    spring-security-core - Authentication, GrantedAuthority, UserDetails и др
+
+ # SecurityContext - контейнер хранит информацию о текущем пользователе
+    SecurityContextHolder — это глобальная точка доступа к SecurityContext
+    Каждый запрос обрабатывается отдельным ThreadLocal - нет блокировок, изоляция данных - работаем через ThreadLocal<SecurityContext> context
+
+ # AuthenticationManager-отвечает за процесс аутентификации, вызывает UserDetailsService, проверяет пароль, возвращает Authentication
+
+ # Authentication, хранится в контексте - включает 3 части
+     Principal - пользователь String username или UserDetails или кастомный объект, JWT
+     Credentials - пароль
+     Authorities - что пользователю разрешено - коллекция GrantedAuthority - роли и permissions
+
+ # UserDetailsService и UserDetails - интерфейсы для обертки пользователей
+
+ # PasswordEncoder - стратегия хеширования паролей, Security никогда не работает с паролями в чистом виде
+                     Он решает 2 задачи:Как хранить пароль/Как сравнивать пароль при логине
+                     BCrypt — стандарт де-факто 12 — сила хеширования (баланс безопасность / скорость)
+
+ # Авторизация над методами
+    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("#id == authentication.principal.id")
+
+ # JWT (JSON Web Token) — это способ передавать информацию о пользователе между клиентом и сервером без хранения сессии на сервере
+    stateless-аутентификация
+    состоит из header.payload.signature - тип токена и алгоритм подписи + claims (данные о пользователе и токене) + цифровая подпись
+    JWT — это Base64Url-закодированный header и payload, подписанные криптографической подписью для проверки целостности, а не для шифрования данных
+    Пользователь логинится -> проверка логин/пароль -> сервер генерирует JWT -> Клиент хранит JWT, обычно в Authorization header - Bearer <JWT>
+    Spring Security: проверяет подпись, извлекает пользователя, кладёт Authentication и кладет его в SecurityContext
+
+    JWT проверяется перед стандартным login-фильтром
+    Если пользователь уже аутентифицирован через JWT → UsernamePasswordAuthenticationFilter не трогает его
+    Если JWT нет → UsernamePasswordAuthenticationFilter может обработать /login (логин по email/password)
+
+ # Base authentication - STATEFUL
+    по дефолту spring-boot-starter-security - запускает SecurityAutoConfiguration - создаёт дефолтный бин SecurityFilterChain
+    по дефолту генерится UID пароль и логина user
+    при введении логина и пароля выполняется POST запрос с cookie JSESSIONID=049D78A2EED33E2AC45E6F5FFCA881B9 - обычная анонимная сессия
+    в респонсе получаем set-cookie JSESSIONID=95D4DDD4688844D407AA305958C1F538; Path=/; HttpOnly - отличается от того, что в реквесте
+    Set-Cookie — это заголовок ОТ сервера браузеру - Cookie — это заголовок ОТ браузера серверу
+    Path=/ означает, что кука будет отправляться для всех запросов сайта, начиная с корня
+    HttpOnly - это флаг безопасности, нельзя читать через JavaScript
+    Spring Security по умолчанию меняет JSESSIONID после логина, нельзя использовать сессию пользователя  - session fixation attack
+
+    <login>:<password> → base64 → заголовок Authorization: Basic dXNlcm5hbWU6cGFzc3dvcmQ=
+    В Postman выбираешь вкладку Authorization, тип auth: Basic Auth
+    Username: admin Password: pass
+    В Postman тебе НЕ надо вручную кодировать Base64. Postman сам создаст header: Authorization: Basic YWRtaW46cGFzcw==
+    Basic Auth — это НЕ логин через форму - НЕ работает с /login - НЕ использует сессионные куки - работает через header Authorization
+    Base64 - Basic Auth используется только в API, когда клиент — НЕ браузер: Postman, curl, Swagger UI, другой бэкенд
+
+    JSESSIONID(Сервер создаёт session - Stateful) - уникальный идентификатор сессии, который сервер создаёт для пользователя.
+    Он не содержит логин, пароль или другую личную информацию.
+    Его задача — идентифицировать сессию на сервере, чтобы сервер знал, какие данные связаны с этим пользователем
+
+    Жизненный цикл для аутентификации описанной выше
+    Клиент → сервер: логин/пароль в payload
+    Сервер проверяет данные. Если всё верно, сервер создаёт сессию и отдает: Set-Cookie: JSESSIONID=...
+    Клиент отправляет JSESSIONID при всех последующих запросах → сервер понимает, кто пользователь
+
+    _csrf — это кука, которую Spring Security использует для защиты от CSRF-атак Cross-Site Request Forgery
+    отдельный токен для защиты от подделки запросов
+
+ # концепция проекта
+ HTTP request
+  ↓
+ DispatcherServlet (Spring MVC)
+  ↓
+ JwtTokenFilter.doFilter(request, response, chain)
+     • resolveToken(request) → JWT из Authorization
+     • validateToken(token) → проверка подписи + срок действия
+     • getAuthentication(token) → UsernamePasswordAuthenticationToken (SecurityUser)
+     • SecurityContextHolder.setContext(authentication)
+  ↓
+ Controller / Service
+     • @PreAuthorize / hasRole / hasAuthority
+  ↓
+ Ответ клиенту
